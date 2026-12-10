@@ -2,12 +2,14 @@ import <store-checker.ash>;
 
 void main(string ... flags) {
     boolean force_scan = false;
+    boolean debug_skips = false;
     boolean use_pricegun = false;
     foreach i, flag in split_string(join_strings(flags, " "), "\\s+") {
         if (flag == "") continue;
+        if (to_lower_case(flag) == "debug") { debug_skips = true; continue; }
         if (to_lower_case(flag) == "pricegun") { use_pricegun = true; continue; }
         if (to_lower_case(flag) != "override") {
-            print("Usage: daily-store-check [override] [pricegun]", "red");
+            print("Usage: daily-store-check [override] [pricegun] [debug]", "red");
             return;
         }
         force_scan = true;
@@ -39,7 +41,8 @@ void main(string ... flags) {
             max_item_price,
             budget_per_store,
             min_discount_pct,
-            use_pricegun
+            use_pricegun,
+            debug_skips
         );
     }
 }
