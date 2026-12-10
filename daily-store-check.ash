@@ -1,6 +1,14 @@
 import <store-checker.ash>;
 
-void main() {
+void main(string ... flags) {
+    boolean force_scan = false;
+    foreach i, flag in flags {
+        if (to_lower_case(flag) != "override") {
+            print("Usage: daily-store-check [override]", "red");
+            return;
+        }
+        force_scan = true;
+    }
     int[int] player_ids = { 3798921, 545961, 2341947, 627533, 1472686, 3165719, 397245 };
 
     boolean buy_items = true;
@@ -12,7 +20,7 @@ void main() {
     string run_property = "dailyStoreCheckLastRun";
     string today = today_to_string();
 
-    if (get_property(run_property) == today) {
+    if (!force_scan && get_property(run_property) == today) {
         print("Daily store check already attempted for " + today + ".");
         return;
     }
