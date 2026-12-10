@@ -40,6 +40,11 @@ int[int] store_pricegun_quotes(string page_html, string listing_pattern) {
         return quotes;
     }
 
+    if (!cli_execute("call store-checker-pricegun.js " + ids)) {
+        print("Pricegun helper failed.", "red");
+        return quotes;
+    }
+
     string output = to_string(file_to_buffer(quote_file));
 
     matcher matches = create_matcher("PGQUOTE ([0-9]+) ([0-9]+)", output);
@@ -47,9 +52,7 @@ int[int] store_pricegun_quotes(string page_html, string listing_pattern) {
         quotes[to_int(group(matches, 1))] = to_int(group(matches, 2));
     }
 
-    if (count(quotes) == 0) {
-        print("Pricegun quotes incomplete. Items without quotes will be skipped.", "red");
-    }
+    print("Pricegun priced " + count(quotes) + " of " + count(seen) + " distinct listings.");
     return quotes;
 }
 
@@ -61,6 +64,11 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
     string regex_pattern = "radio\\s+value=(\\d+)\\.(\\d+)\\b";
     matcher store_items = create_matcher(regex_pattern, page_html);
     int[int] quotes = store_pricegun_quotes(page_html, regex_pattern);
+
+    if (count(quotes) == 0) {
+        print("No priced listings for store " + target_player_id + ". Skipping store.", "red");
+        return;
+    }
 
     if (buy_items) {
         print("Scanning and PURCHASING items from Player ID: " + target_player_id);
