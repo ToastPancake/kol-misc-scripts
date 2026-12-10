@@ -7,12 +7,13 @@ void main() {
     int price_gap_limit = 1000;
     int max_item_price = 1000; 
     int budget_per_store = 20000;
-    float min_discount_pct = 0.50;
+    float min_discount_pct = 50.0;
 
     string run_property = "dailyStoreCheckLastRun";
     string today = today_to_string();
 
     if (get_property(run_property) == today) {
+        print("Daily store check already attempted for " + today + ".");
         return;
     }
 

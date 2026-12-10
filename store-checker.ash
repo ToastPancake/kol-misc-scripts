@@ -34,13 +34,9 @@ int[int] store_pricegun_quotes(string page_html, string listing_pattern) {
     if (ids == "") return quotes;
 
     string quote_file = "store-checker-pricegun-quotes.txt";
-    if (!buffer_to_file("", quote_file)) {
+    buffer empty_buffer;
+    if (!buffer_to_file(empty_buffer, quote_file)) {
         print("Could not clear the Pricegun quote file.", "red");
-        return quotes;
-    }
-
-    if (!cli_execute("call store-checker-pricegun.js " + ids)) {
-        print("Pricegun helper failed.", "red");
         return quotes;
     }
 

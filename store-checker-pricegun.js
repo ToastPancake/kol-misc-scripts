@@ -1,6 +1,6 @@
 var km = require("kolmafia");
 
-var CACHE_FILE = "store-checker-pricegun-cache.json";
+var CACHE_FILE = "store-checker-pricegun-sales-cache.json";
 var QUOTE_FILE = "store-checker-pricegun-quotes.txt";
 var QUOTE_TTL = 24 * 60 * 60 * 1000;
 var MISSING_TTL = 60 * 60 * 1000;
@@ -29,6 +29,43 @@ function isFresh(entry, now) {
   return age >= 0 && age < (entry.value === null ? MISSING_TTL : QUOTE_TTL);
 }
 
+function pricegunNumber(raw) {
+  if (raw && typeof raw.__decimal__ === "string") {
+    raw = raw.__decimal__;
+  }
+  if (typeof raw !== "number" && typeof raw !== "string") return NaN;
+  return Number(raw);
+}
+
+function pricegunValue(record) {
+  if (!Array.isArray(record.sales)) return NaN;
+
+  var sales = [];
+  var totalUnits = 0;
+
+  record.sales.forEach(function (sale) {
+    var price = pricegunNumber(sale.unitPrice);
+    var units = pricegunNumber(sale.quantity);
+    if (!isFinite(price) || price <= 0 || !isFinite(units) || units <= 0) {
+      return;
+    }
+    sales.push({ price: price, units: units });
+    totalUnits += units;
+  });
+
+  sales.sort(function (a, b) {
+    return a.price - b.price;
+  });
+
+  var unitsSeen = 0;
+  for (var i = 0; i < sales.length; i++) {
+    unitsSeen += sales[i].units;
+    if (unitsSeen >= totalUnits / 2) return sales[i].price;
+  }
+
+  return NaN;
+}
+
 function fetchBatch(batch, cache) {
   var requested = batch.indexOf("1") === -1 ? batch.concat(["1"]) : batch;
   var url = "https://pricegun.loathers.net/api/" + requested.join(",");
@@ -45,10 +82,7 @@ function fetchBatch(batch, cache) {
   records.forEach(function (record) {
     if (!record || batch.indexOf(String(record.itemId)) === -1) return;
 
-    var value = record.value;
-    if (value && typeof value.__decimal__ === "string") {
-      value = Number(value.__decimal__);
-    }
+    var value = pricegunValue(record);
     if (typeof value === "number" && isFinite(value) && value > 0) {
       values[record.itemId] = value;
     }
