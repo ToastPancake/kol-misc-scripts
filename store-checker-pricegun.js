@@ -1,6 +1,6 @@
 var km = require("kolmafia");
 
-var CACHE_FILE = "store-checker-pricegun-sales-cache.json";
+var CACHE_FILE = "store-checker-pricegun-daily-chart-cache.json";
 var QUOTE_FILE = "store-checker-pricegun-quotes.txt";
 var QUOTE_TTL = 24 * 60 * 60 * 1000;
 var MISSING_TTL = 60 * 60 * 1000;
@@ -38,37 +38,23 @@ function pricegunNumber(raw) {
 }
 
 function pricegunValue(record) {
-  if (!Array.isArray(record.sales)) return NaN;
+  if (!Array.isArray(record.history)) return NaN;
 
-  var sales = [];
-  var totalUnits = 0;
-
-  record.sales.forEach(function (sale) {
-    var price = pricegunNumber(sale.unitPrice);
-    var units = pricegunNumber(sale.quantity);
-    if (!isFinite(price) || price <= 0 || !isFinite(units) || units <= 0) {
-      return;
-    }
-    sales.push({ price: price, units: units });
-    totalUnits += units;
+  // Each trading day gets one vote so a single unusual day cannot dominate.
+  var prices = [];
+  record.history.forEach(function (day) {
+    if (!day || !(pricegunNumber(day.volume) > 0)) return;
+    var price = pricegunNumber(day.price);
+    if (isFinite(price) && price > 0) prices.push(price);
   });
-
-  sales.sort(function (a, b) {
-    return a.price - b.price;
-  });
-
-  var unitsSeen = 0;
-  for (var i = 0; i < sales.length; i++) {
-    unitsSeen += sales[i].units;
-    if (unitsSeen >= totalUnits / 2) return sales[i].price;
-  }
-
-  return NaN;
+  if (prices.length < 3) return NaN;
+  prices.sort(function (a, b) { return a - b; });
+  return prices[Math.floor((prices.length - 1) / 2)];
 }
 
 function fetchBatch(batch, cache) {
   var requested = batch.indexOf("1") === -1 ? batch.concat(["1"]) : batch;
-  var url = "https://pricegun.loathers.net/api/" + requested.join(",");
+  var url = "https://pricegun.loathers.net/api/" + requested.join(",") + "?history=daily";
   var response = JSON.parse(km.visitUrl(url, false));
   var records = Array.isArray(response) ? response : [response];
 
