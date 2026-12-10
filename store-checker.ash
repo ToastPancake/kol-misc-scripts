@@ -57,16 +57,19 @@ int[int] store_pricegun_quotes(string page_html, string listing_pattern) {
 }
 
 
-void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct) {
+void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun) {
     string url = "mallstore.php?whichstore=" + target_player_id;
     string page_html = visit_url(url);
 
     string regex_pattern = "radio\\s+value=(\\d+)\\.(\\d+)\\b";
     matcher store_items = create_matcher(regex_pattern, page_html);
-    int[int] quotes = store_pricegun_quotes(page_html, regex_pattern);
+    string source = use_pricegun ? "Pricegun" : "Mall";
+    print("Reference price: " + source);
+    int[int] quotes;
+    if (use_pricegun) quotes = store_pricegun_quotes(page_html, regex_pattern);
 
     if (!find(create_matcher(regex_pattern, page_html))) { print("No store listings parsed for " + target_player_id + ".", "red"); return; }
-    if (count(quotes) == 0 && buy_items) {
+    if (use_pricegun && count(quotes) == 0 && buy_items) {
         print("No priced listings for store " + target_player_id + ". Skipping store.", "red");
         return;
     }
@@ -93,15 +96,15 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
 
         if (it != $item[none]) {
             items_checked += 1;
-            int reference_price = quotes[item_id];
+            int reference_price = use_pricegun ? quotes[item_id] : mall_price(it);
 
-            if (!buy_items && reference_price == 0) print("Skipped " + it + ": no usable Pricegun chart quote.");
+            if (!buy_items && reference_price <= 0) print("Skipped " + it + ": no usable " + source + " quote.");
             if (reference_price > 0) {
                 int price_gap = reference_price - store_price;
                 float discount_pct = 100.0 * price_gap / reference_price;
 
                 if (!buy_items && (price_gap <= price_gap_limit || discount_pct < min_discount_pct))
-                    print("Skipped " + it + ": listing " + store_price + ", chart " + reference_price + ", gap " + price_gap + ", discount " + to_string(discount_pct, "%.1f") + "%.");
+                    print("Skipped " + it + ": listing " + store_price + ", " + source + " " + reference_price + ", gap " + price_gap + ", discount " + to_string(discount_pct, "%.1f") + "%.");
                 if (price_gap > price_gap_limit && discount_pct >= min_discount_pct) {
                     
                     // SAFETY 1: Enforce the maximum allowed price per item
@@ -120,7 +123,7 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                     
                     print("Item: " + it, "green");
                     print("  Store Price: " + format_with_commas(store_price));
-                    print("  Pricegun:    " + format_with_commas(reference_price));
+                    print("  " + source + ": " + format_with_commas(reference_price));
                     print("  Difference:  " + format_with_commas(price_gap) + " Meat", "blue");
                     print("  Discount:    " + to_string(discount_pct, "%.1f") + "%");
 
@@ -169,7 +172,12 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
 }
 
 // Single main function to parse named arguments from the gCLI
+void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct) {
+    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, false);
+}
+
 void main(string args) {
+    boolean use_pricegun = false;
     int target_player_id = 0;
     
     // 1. Set hardcoded fallbacks
@@ -189,6 +197,7 @@ void main(string args) {
     // 3. Override with any flags provided directly in the gCLI command
     string[] tokens = split_string(args, "\\s+");
     foreach i, token in tokens {
+        if (to_lower_case(token) == "pricegun") { use_pricegun = true; continue; }
         if (to_lower_case(token) == "buy") {
             buy_items = true;
             continue;
@@ -214,9 +223,9 @@ void main(string args) {
     
     if (target_player_id == 0) {
         print("Error: No player ID provided.", "red");
-        print("Usage: store_checker 123456 [buy=true/false] [gap=1000] [maxprice=X] [budget=Y]", "gray");
+        print("Usage: store_checker 123456 [buy=true/false] [pricegun] [gap=1000] [maxprice=X] [budget=Y]", "gray");
         return;
     }
     
-    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct);
+    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun);
 }
