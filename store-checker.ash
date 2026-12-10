@@ -65,7 +65,8 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
     matcher store_items = create_matcher(regex_pattern, page_html);
     int[int] quotes = store_pricegun_quotes(page_html, regex_pattern);
 
-    if (count(quotes) == 0) {
+    if (!find(create_matcher(regex_pattern, page_html))) { print("No store listings parsed for " + target_player_id + ".", "red"); return; }
+    if (count(quotes) == 0 && buy_items) {
         print("No priced listings for store " + target_player_id + ". Skipping store.", "red");
         return;
     }
@@ -80,6 +81,7 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
     print("Settings | Gap: >" + price_gap_limit + " | Max Price: " + (max_item_price > 0 ? to_string(max_item_price) : "None") + " | Budget: " + (max_budget > 0 ? to_string(max_budget) : "None"), "gray");   
     print("--------------------------------------------------", "blue");
 
+    print("Minimum discount: " + min_discount_pct + "%");
     int items_checked = 0;
     int meat_saved = 0;
     int total_spent = 0;
@@ -90,23 +92,28 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
         int store_price = to_int(group(store_items, 2));
 
         if (it != $item[none]) {
+            items_checked += 1;
             int reference_price = quotes[item_id];
 
+            if (!buy_items && reference_price == 0) print("Skipped " + it + ": no usable Pricegun chart quote.");
             if (reference_price > 0) {
                 int price_gap = reference_price - store_price;
                 float discount_pct = 100.0 * price_gap / reference_price;
 
+                if (!buy_items && (price_gap <= price_gap_limit || discount_pct < min_discount_pct))
+                    print("Skipped " + it + ": listing " + store_price + ", chart " + reference_price + ", gap " + price_gap + ", discount " + to_string(discount_pct, "%.1f") + "%.");
                 if (price_gap > price_gap_limit && discount_pct >= min_discount_pct) {
                     
                     // SAFETY 1: Enforce the maximum allowed price per item
                     if (max_item_price > 0 && store_price > max_item_price) {
-                        continue; 
+                        if (!buy_items) print("Skipped " + it + ": listing " + store_price + " exceeds maxprice " + max_item_price + ".");
+                        continue;
                     }
 
                     // SAFETY 2: Enforce the total spending budget
-                    if (buy_items && max_budget > 0 && (total_spent + store_price > max_budget)) {
-                        print("Total budget limit (" + format_with_commas(max_budget) + ") reached! Stopping purchases.", "red");
-                        break; 
+                    if (buy_items && max_budget > 0 && (store_price > max_budget - total_spent)) {
+                        print("Skipping " + it + ": exceeds remaining store budget.", "gray");
+                        continue; 
                     }
 
                     print("");
@@ -145,7 +152,6 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                     meat_saved += price_gap;
                 }
             }
-            items_checked += 1;
         }
     }
     
