@@ -57,7 +57,7 @@ int[int] store_pricegun_quotes(string page_html, string listing_pattern) {
 }
 
 
-void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun) {
+void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun, boolean debug_skips) {
     string url = "mallstore.php?whichstore=" + target_player_id;
     string page_html = visit_url(url);
 
@@ -70,7 +70,7 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
 
     if (!find(create_matcher(regex_pattern, page_html))) { print("No store listings parsed for " + target_player_id + ".", "red"); return; }
     if (use_pricegun && count(quotes) == 0 && buy_items) {
-        print("No priced listings for store " + target_player_id + ". Skipping store.", "red");
+        print("No priced listings for store " + target_player_id + ".", "red");
         return;
     }
 
@@ -98,24 +98,24 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
             items_checked += 1;
             int reference_price = use_pricegun ? quotes[item_id] : mall_price(it);
 
-            if (!buy_items && reference_price <= 0) print("Skipped " + it + ": no usable " + source + " quote.");
+            if (debug_skips && reference_price <= 0) print("Skipped " + it + ": no usable " + source + " quote.");
             if (reference_price > 0) {
                 int price_gap = reference_price - store_price;
                 float discount_pct = 100.0 * price_gap / reference_price;
 
-                if (!buy_items && (price_gap <= price_gap_limit || discount_pct < min_discount_pct))
+                if (debug_skips && (price_gap <= price_gap_limit || discount_pct < min_discount_pct))
                     print("Skipped " + it + ": listing " + store_price + ", " + source + " " + reference_price + ", gap " + price_gap + ", discount " + to_string(discount_pct, "%.1f") + "%.");
                 if (price_gap > price_gap_limit && discount_pct >= min_discount_pct) {
                     
                     // SAFETY 1: Enforce the maximum allowed price per item
                     if (max_item_price > 0 && store_price > max_item_price) {
-                        if (!buy_items) print("Skipped " + it + ": listing " + store_price + " exceeds maxprice " + max_item_price + ".");
+                        if (debug_skips) print("Skipped " + it + ": listing " + store_price + " exceeds maxprice " + max_item_price + ".");
                         continue;
                     }
 
                     // SAFETY 2: Enforce the total spending budget
                     if (buy_items && max_budget > 0 && (store_price > max_budget - total_spent)) {
-                        print("Skipping " + it + ": exceeds remaining store budget.", "gray");
+                        if (debug_skips) print("Skipping " + it + ": exceeds remaining store budget.", "gray");
                         continue; 
                     }
 
@@ -143,10 +143,10 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                         
                         // Check the returned HTML for failure messages
                         if (contains_text(response, "You may only buy") || contains_text(response, "You can only buy")) {
-                            print("  Skipped: Hit daily purchase limit for this item.", "orange");
+                            if (debug_skips) print("  Skipped: Hit daily purchase limit for this item.", "orange");
                             continue; // Skip the meat math below and move to the next item
                         } else if (contains_text(response, "doesn't have that many") || contains_text(response, "doesn't have that item")) {
-                            print("  Skipped: Item already sold out.", "orange");
+                            if (debug_skips) print("  Skipped: Item already sold out.", "orange");
                             continue; 
                         }
                     }
@@ -172,11 +172,16 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
 }
 
 // Single main function to parse named arguments from the gCLI
+void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun) {
+    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun, false);
+}
+
 void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct) {
     check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, false);
 }
 
 void main(string args) {
+    boolean debug_skips = false;
     boolean use_pricegun = false;
     int target_player_id = 0;
     
@@ -197,6 +202,7 @@ void main(string args) {
     // 3. Override with any flags provided directly in the gCLI command
     string[] tokens = split_string(args, "\\s+");
     foreach i, token in tokens {
+        if (to_lower_case(token) == "debug") { debug_skips = true; continue; }
         if (to_lower_case(token) == "pricegun") { use_pricegun = true; continue; }
         if (to_lower_case(token) == "buy") {
             buy_items = true;
@@ -223,9 +229,9 @@ void main(string args) {
     
     if (target_player_id == 0) {
         print("Error: No player ID provided.", "red");
-        print("Usage: store_checker 123456 [buy=true/false] [pricegun] [gap=1000] [maxprice=X] [budget=Y]", "gray");
+        print("Usage: store_checker 123456 [buy=true/false] [pricegun] [debug] [gap=1000] [maxprice=X] [budget=Y]", "gray");
         return;
     }
     
-    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun);
+    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun, debug_skips);
 }
