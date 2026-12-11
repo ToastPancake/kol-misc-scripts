@@ -57,11 +57,17 @@ int[int] store_pricegun_quotes(string page_html, string listing_pattern) {
 }
 
 
-void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun, boolean debug_skips) {
+int store_quantity_cap() {
+    string setting = get_property("storeCheckerMaxQty");
+    return setting == "" ? 10 : to_int(setting);
+}
+
+void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun, boolean debug_skips, int max_qty) {
+    if (max_qty < 1) { print("maxqty must be a positive integer.", "red"); return; }
     string url = "mallstore.php?whichstore=" + target_player_id;
     string page_html = visit_url(url);
 
-    string regex_pattern = "radio\\s+value=(\\d+)\\.(\\d+)\\b";
+    string regex_pattern = "(?is)radio\\s+value=(\\d+)\\.(\\d+)\\b(?:(?!</tr>).)*?<b>(?:(?!</tr>).)*?</b>\\s*\\(([\\d,]+)\\)((?:(?!</td>).)*)</td>";
     matcher store_items = create_matcher(regex_pattern, page_html);
     string source = use_pricegun ? "Pricegun" : "Mall";
     print("Reference price: " + source);
@@ -113,10 +119,17 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                         continue;
                     }
 
-                    // SAFETY 2: Enforce the total spending budget
-                    if (buy_items && max_budget > 0 && (store_price > max_budget - total_spent)) {
-                        if (debug_skips) print("Skipping " + it + ": exceeds remaining store budget.", "gray");
-                        continue; 
+                    int stock = to_int(replace_string(group(store_items, 3), ",", ""));
+                    int quantity = min(max_qty, stock);
+                    matcher limit_match = create_matcher("(?i)Limit\\s+([\\d,]+)\\s*/", group(store_items, 4));
+                    if (find(limit_match)) quantity = min(quantity, to_int(replace_string(group(limit_match, 1), ",", "")));
+                    if (store_price <= 0) continue;
+                    if (max_budget > 0) quantity = min(quantity, (max_budget - total_spent) / store_price);
+                    if (buy_items) quantity = min(quantity, my_meat() / store_price);
+                    else quantity = min(quantity, (my_meat() - total_spent) / store_price);
+                    if (quantity < 1) {
+                        if (debug_skips) print("Skipped " + it + ": no units available within limits.", "gray");
+                        continue;
                     }
 
                     print("");
@@ -127,32 +140,32 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                     print("  Difference:  " + format_with_commas(price_gap) + " Meat", "blue");
                     print("  Discount:    " + to_string(discount_pct, "%.1f") + "%");
 
+                    print("  Quantity:    " + quantity);
                     if (buy_items) {
-                        print("Purchasing 1 " + it + " for " + format_with_commas(store_price) + " Meat...", "red");
-                        
-                        // Use the exact ItemID.Price format from your browser trace
-                        string whichitem_val = to_int(it) + "." + store_price;
-
-                        // Construct the exact POST payload your browser sent
-                        string buy_url = "mallstore.php?whichstore=" + target_player_id + "&buying=Yep.&whichitem=" + whichitem_val + "&quantity=1&pwd=" + my_hash();
-                        
-                        // visit_url with 'true' sends this as a POST request
-                        string response = visit_url(buy_url, true);
-                        
-                        cli_execute("wait 1"); 
-                        
-                        // Check the returned HTML for failure messages
-                        if (contains_text(response, "You may only buy") || contains_text(response, "You can only buy")) {
-                            if (debug_skips) print("  Skipped: Hit daily purchase limit for this item.", "orange");
-                            continue; // Skip the meat math below and move to the next item
-                        } else if (contains_text(response, "doesn't have that many") || contains_text(response, "doesn't have that item")) {
-                            if (debug_skips) print("  Skipped: Item already sold out.", "orange");
-                            continue; 
+                        string buy_url = "mallstore.php?whichstore=" + target_player_id + "&buying=Yep.&whichitem=" + item_id + "." + store_price + "&pwd=" + my_hash() + "&quantity=";
+                        int filled = 0;
+                        int batch = quantity;
+                        while (filled < quantity) {
+                            int before = item_amount(it);
+                            string response = visit_url(buy_url + batch, true);
+                            int received = item_amount(it) - before;
+                            cli_execute("wait 1");
+                            if (received > 0) {
+                                filled += received;
+                                if (received < batch) break;
+                            } else if (batch > 1 && (contains_text(response, "may only buy") || contains_text(response, "can only buy"))) {
+                                // The posted limit can exceed today's remaining allowance.
+                                batch = 1;
+                            } else {
+                                if (debug_skips) print("Skipped remaining " + it + ": no purchase confirmed.", "gray");
+                                break;
+                            }
                         }
+                        quantity = filled;
+                        print("  Bought:      " + quantity);
                     }
-
-                    total_spent += store_price;
-                    meat_saved += price_gap;
+                    total_spent += quantity * store_price;
+                    meat_saved += quantity * price_gap;
                 }
             }
         }
@@ -171,6 +184,10 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
     }
 }
 
+void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun, boolean debug_skips) {
+    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun, debug_skips, store_quantity_cap());
+}
+
 // Single main function to parse named arguments from the gCLI
 void check_player_store(int target_player_id, boolean buy_items, int price_gap_limit, int max_item_price, int max_budget, float min_discount_pct, boolean use_pricegun) {
     check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun, false);
@@ -181,6 +198,7 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
 }
 
 void main(string args) {
+    int max_qty = store_quantity_cap();
     boolean debug_skips = false;
     boolean use_pricegun = false;
     int target_player_id = 0;
@@ -214,7 +232,8 @@ void main(string args) {
             string key = to_lower_case(parts[0]);
             string val = parts[1];
             
-            if (key == "buy") buy_items = to_boolean(val);
+            if (key == "maxqty") max_qty = to_int(val);
+            else if (key == "buy") buy_items = to_boolean(val);
             else if (key == "gap") price_gap_limit = to_int(val);
             else if (key == "discount") min_discount_pct = to_float(val);
             else if (key == "maxprice") max_item_price = to_int(val);
@@ -229,9 +248,9 @@ void main(string args) {
     
     if (target_player_id == 0) {
         print("Error: No player ID provided.", "red");
-        print("Usage: store_checker 123456 [buy=true/false] [pricegun] [debug] [gap=1000] [maxprice=X] [budget=Y]", "gray");
+        print("Usage: store_checker 123456 [buy=true/false] [pricegun] [debug] [gap=1000] [maxprice=X] [budget=Y] [maxqty=10]", "gray");
         return;
     }
     
-    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun, debug_skips);
+    check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun, debug_skips, max_qty);
 }
