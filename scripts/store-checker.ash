@@ -208,7 +208,7 @@ void main(string args) {
     int price_gap_limit = 1000;
     int max_item_price = 10000; 
     int max_budget = 100000;
-    float min_discount_pct = 0.50;
+    float min_discount_pct = 50.0;
     
     // 2. Override with your KoLmafia global preferences (if you have set them)
     if (get_property("storeCheckerBuy") != "") buy_items = to_boolean(get_property("storeCheckerBuy"));
