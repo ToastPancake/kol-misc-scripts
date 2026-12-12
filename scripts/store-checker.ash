@@ -126,14 +126,21 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                     }
                     string row = group(store_items, 3);
                     matcher stock_match = create_matcher("(?i)</b>\\s*\\(([\\d,]+)\\)", row);
-                    int quantity = 1;
+                    // ASH to_int accepts commas directly in the captured string.
+                    int stock = 1;
                     if (find(stock_match)) {
-                        quantity = min(max_qty, to_int(replace_string(group(stock_match, 1), ",", "")));
+                        stock = to_int(group(stock_match, 1));
                     } else if (debug_skips) {
                         print("Unknown stock for " + it + ". Limiting to one.");
                     }
                     matcher limit_match = create_matcher("(?i)Limit\\s+([\\d,]+)\\s*/", row);
-                    if (find(limit_match)) quantity = min(quantity, to_int(replace_string(group(limit_match, 1), ",", "")));
+                    boolean has_limit = find(limit_match);
+                    int store_limit = has_limit ? to_int(group(limit_match, 1)) : max_qty;
+                    int quantity = min(max_qty, stock);
+                    if (has_limit) quantity = min(quantity, store_limit);
+                    if (debug_skips) {
+                        print(it + " | Stock: " + stock + " | Store limit: " + (has_limit ? to_string(store_limit) : "none shown") + " | Cap: " + max_qty + " | Quantity before budget: " + quantity);
+                    }
                     if (quantity < 1) {
                         if (debug_skips) print("Skipped " + it + ": stock or store limit is zero.");
                         continue;
