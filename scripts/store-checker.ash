@@ -67,7 +67,8 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
     string url = "mallstore.php?whichstore=" + target_player_id;
     string page_html = visit_url(url);
 
-    string regex_pattern = "(?is)radio\\s+value=(\\d+)\\.(\\d+)\\b(?:(?!</tr>).)*?<b>(?:(?!</tr>).)*?</b>\\s*\\(([\\d,]+)\\)((?:(?!</td>).)*)</td>";
+    // Identify listings independently of the formatting of their stock and limit.
+    string regex_pattern = "(?is)radio\\s+value=['\"]?(\\d+)\\.(\\d+)\\b(.*?)(?=</tr>|radio\\s+value=|$)";
     matcher store_items = create_matcher(regex_pattern, page_html);
     string source = use_pricegun ? "Pricegun" : "Mall";
     print("Reference price: " + source);
@@ -110,7 +111,7 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                 float discount_pct = 100.0 * price_gap / reference_price;
 
                 if (debug_skips && (price_gap <= price_gap_limit || discount_pct < min_discount_pct))
-                    print("Skipped " + it + ": listing " + store_price + ", " + source + " " + reference_price + ", gap " + price_gap + ", discount " + to_string(discount_pct, "%.1f") + "%.");
+                    print("Skipped " + it + (price_gap <= price_gap_limit ? ": gap too small" : ": discount too low") + ", listing " + store_price + ", " + source + " " + reference_price + ", gap " + price_gap + ", discount " + to_string(discount_pct, "%.1f") + "%.");
                 if (price_gap > price_gap_limit && discount_pct >= min_discount_pct) {
                     
                     // SAFETY 1: Enforce the maximum allowed price per item
@@ -119,17 +120,35 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                         continue;
                     }
 
-                    int stock = to_int(replace_string(group(store_items, 3), ",", ""));
-                    int quantity = min(max_qty, stock);
-                    matcher limit_match = create_matcher("(?i)Limit\\s+([\\d,]+)\\s*/", group(store_items, 4));
-                    if (find(limit_match)) quantity = min(quantity, to_int(replace_string(group(limit_match, 1), ",", "")));
-                    if (store_price <= 0) continue;
-                    if (max_budget > 0) quantity = min(quantity, (max_budget - total_spent) / store_price);
-                    if (buy_items) quantity = min(quantity, my_meat() / store_price);
-                    else quantity = min(quantity, (my_meat() - total_spent) / store_price);
-                    if (quantity < 1) {
-                        if (debug_skips) print("Skipped " + it + ": no units available within limits.", "gray");
+                    if (store_price <= 0) {
+                        if (debug_skips) print("Skipped " + it + ": invalid listing price " + store_price + ".");
                         continue;
+                    }
+                    string row = group(store_items, 3);
+                    matcher stock_match = create_matcher("(?i)</b>\\s*\\(([\\d,]+)\\)", row);
+                    int quantity = 1;
+                    if (find(stock_match)) {
+                        quantity = min(max_qty, to_int(replace_string(group(stock_match, 1), ",", "")));
+                    } else if (debug_skips) {
+                        print("Unknown stock for " + it + ". Limiting to one.");
+                    }
+                    matcher limit_match = create_matcher("(?i)Limit\\s+([\\d,]+)\\s*/", row);
+                    if (find(limit_match)) quantity = min(quantity, to_int(replace_string(group(limit_match, 1), ",", "")));
+                    if (quantity < 1) {
+                        if (debug_skips) print("Skipped " + it + ": stock or store limit is zero.");
+                        continue;
+                    }
+                    if (max_budget > 0) quantity = min(quantity, (max_budget - total_spent) / store_price);
+                    if (quantity < 1) {
+                        if (debug_skips) print("Skipped " + it + ": price " + store_price + " exceeds remaining budget " + (max_budget - total_spent) + ".");
+                        continue;
+                    }
+                    if (buy_items) {
+                        quantity = min(quantity, my_meat() / store_price);
+                        if (quantity < 1) {
+                            if (debug_skips) print("Skipped " + it + ": price " + store_price + " exceeds Meat on hand " + my_meat() + ".");
+                            continue;
+                        }
                     }
 
                     print("");
