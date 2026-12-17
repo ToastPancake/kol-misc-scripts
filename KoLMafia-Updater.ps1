@@ -1,58 +1,159 @@
-# Suppress progress UI; Invoke-WebRequest is much slower with it enabled
-$ProgressPreference = "SilentlyContinue"
-# Set the repo name and asset pattern for later use
-$repoName = "kolmafia/kolmafia"
-$assetPattern = "*.jar"
-# Save everything to the current directory (wherever the script is located)
-$extractDirectory = Split-Path -Parent $PSCommandPath
-$releasesUri = "https://api.github.com/repos/$repoName/releases/latest"
-$asset = (Invoke-RestMethod -Uri $releasesUri).assets | Where-Object name -like $assetPattern
-$downloadUri = $asset.browser_download_url
-# Look at all the KoLmafia versions that you have already downloaded and sort them with the most recent at the top
-$mafiaVersions = Get-ChildItem -File "KoLmafia-*.jar" | Where-Object {!($_.Name -ilike "*latest*" )} | Sort-Object Name -Descending
-if (-not($null -eq $mafiaVersions)) {
-    $latestName = ($mafiaVersions[0]).Name
-}
-if ($latestName -eq $asset.name) {
-    Write-Output "KoLmafia is already up to date! Launching..."
-    Start-Process javaw -ArgumentList "-jar KoLmafia-latest.jar" -WorkingDirectory $extractDirectory
-    Exit
-} else {
-    $extractPath = Join-Path $extractDirectory $asset.name
-    Write-Output "Downloading to: $extractPath"
-    # Try to download the latest version and throw errors if something goes wrong
-    try {
-        Invoke-WebRequest -Uri $downloadUri -Out $extractPath -UseBasicParsing
-    }
-    catch {
-        Write-Warning "Something went terribly wrong!"
-        Write-Output "Checking URL: $releasesUri"
-        Write-Output "Checking for: $assetPattern"
-        Write-Output "Downloading to: $extractDirectory"
-        Write-Output "That's all the information I have for you. Go forth and debug!"
-    }
-}
-# How many versions of KoLmafia do we have already downloaded, including the new one?
-$mafiaVersions = Get-ChildItem -File "KoLmafia-*.jar" | Sort-Object Name -Descending
-$latestPath = Join-Path $extractDirectory "KoLmafia-latest.jar"
-if ($mafiaVersions.Count -gt 1) {
-    # If we have multiple versions, keep only the last three versions and copy the newest version to KoLmafia-latest.jar
-    $i = 0
-    ForEach ($mafiaVersion in $mafiaVersions) {
-        if ($i -eq 1) {
-            Write-Output "Copying $($mafiaVersion.Name) to KoLmafia-latest.jar"
-            $mafiaVersion | Copy-Item -Destination $latestPath -Force
-        }
-        if ($i -gt 3) {
-            $mafiaVersion | Remove-Item -Force
-        }
-        $i++
-    }
-} else {
-    # If we have only the version we just downloaded, copy it to KoLmafia-latest.jar
-    Write-Output "Copying $($mafiaVersions.Name) to KoLmafia-latest.jar"
-    $mafiaVersions | Copy-Item -Destination $latestPath -Force
+#requires -Version 5.1
+# Double-click KoLMafia-Updater.cmd to update and launch.
+# -Offline uses local files. -Rollback launches the previous revision once.
+param(
+    [switch]$Offline,
+    [switch]$Rollback
+)
+
+$ErrorActionPreference = 'Stop'
+$latestPath = Join-Path $PSScriptRoot 'KoLmafia-latest.jar'
+$jarPattern = '^KoLmafia-([0-9]+)\.jar$'
+$releaseUri = 'https://api.github.com/repos/kolmafia/kolmafia/releases/latest'
+
+function Get-Revisions {
+    Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter 'KoLmafia-*.jar' |
+        Where-Object { $_.Name -match $jarPattern } |
+        Sort-Object { [long]$_.BaseName.Substring('KoLmafia-'.Length) } -Descending
 }
 
-# Launch KoLmafia after downloading and updating
-Start-Process javaw -ArgumentList "-jar KoLmafia-latest.jar" -WorkingDirectory $extractDirectory
+function Test-Jar($Path, $Asset) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    if ($Asset) {
+        if ((Get-Item -LiteralPath $Path).Length -ne $Asset.size) { return $false }
+        if ($Asset.digest) {
+            $hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+            if ("sha256:$hash" -ne $Asset.digest) { return $false }
+        }
+    }
+    try {
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
+        try {
+            return ($null -ne $archive.GetEntry('META-INF/MANIFEST.MF') -and
+                    $null -ne $archive.GetEntry('net/sourceforge/kolmafia/KoLmafia.class'))
+        } finally {
+            $archive.Dispose()
+        }
+    } catch {
+        return $false
+    }
+}
+
+function Install-Jar($TempPath, $Destination) {
+    if (Test-Path -LiteralPath $Destination) {
+        $backup = "$TempPath.bak"
+        [System.IO.File]::Replace($TempPath, $Destination, $backup)
+        [System.IO.File]::Delete($backup)
+    } else {
+        [System.IO.File]::Move($TempPath, $Destination)
+    }
+}
+
+function Set-CurrentJar($Source) {
+    $temp = Join-Path $PSScriptRoot ([System.IO.Path]::GetRandomFileName())
+    try {
+        [System.IO.File]::Copy($Source, $temp)
+        Install-Jar $temp $latestPath
+    } finally {
+        [System.IO.File]::Delete($temp)
+    }
+}
+
+function Save-Release($Asset, $Destination) {
+    $temp = Join-Path $PSScriptRoot ([System.IO.Path]::GetRandomFileName())
+    $request = [System.Net.WebRequest]::Create($Asset.browser_download_url)
+    $request.UserAgent = 'KoLmafia-Updater'
+    $request.Timeout = 30000
+    $request.ReadWriteTimeout = 30000
+    $response = $null
+    $output = $null
+    $activity = "Downloading $($Asset.name)"
+    try {
+        $response = $request.GetResponse()
+        $stream = $response.GetResponseStream()
+        $output = [System.IO.File]::OpenWrite($temp)
+        $buffer = New-Object byte[] 65536
+        $lastPercent = -1
+        while (($count = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $output.Write($buffer, 0, $count)
+            if ($output.Position -gt $Asset.size) { throw 'Download exceeds release size.' }
+            $percent = [int][Math]::Floor(100.0 * $output.Position / $Asset.size)
+            if ($percent -ne $lastPercent) {
+                Write-Progress -Activity $activity -Status "$percent%" -PercentComplete $percent
+                $lastPercent = $percent
+            }
+        }
+        $output.Dispose()
+        if (!(Test-Jar $temp $Asset)) { throw 'Downloaded JAR failed verification.' }
+        Install-Jar $temp $Destination
+    } finally {
+        if ($output) { $output.Dispose() }
+        if ($response) { $response.Close() }
+        Write-Progress -Activity $activity -Completed
+        [System.IO.File]::Delete($temp)
+    }
+}
+
+function Update-KoLmafia {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $release = Invoke-RestMethod -Uri $releaseUri -TimeoutSec 20 -UserAgent 'KoLmafia-Updater'
+    $assets = @($release.assets | Where-Object { $_.name -match $jarPattern })
+    if ($assets.Count -ne 1) { throw 'Expected exactly one numbered KoLmafia JAR.' }
+    $asset = $assets[0]
+    if ($asset.size -le 0 -or $asset.browser_download_url -notlike 'https://github.com/kolmafia/kolmafia/releases/download/*') {
+        throw 'Invalid release metadata.'
+    }
+    $script:releaseAsset = $asset
+    if (!$asset.digest) { Write-Warning 'No GitHub digest. Checking file size and JAR contents only.' }
+    $path = Join-Path $PSScriptRoot $asset.name
+    if (!(Test-Jar $path $asset)) {
+        Save-Release $asset $path
+    }
+    if (!(Test-Jar $latestPath $asset) -or (!$asset.digest -and
+        (Get-FileHash -LiteralPath $latestPath).Hash -ne (Get-FileHash -LiteralPath $path).Hash)) {
+        Set-CurrentJar $path
+    }
+    Write-Host "Current release: $($asset.name)"
+    # Only prune numbered releases after a successful install.
+    Get-Revisions | Where-Object { $_.Name -ne $asset.name } |
+        Select-Object -Skip 2 | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -ErrorAction Continue
+        }
+}
+
+function Test-LocalJar($Path) {
+    if ($script:releaseAsset -and (Split-Path -Leaf $Path) -eq $script:releaseAsset.name) {
+        return (Test-Jar $Path $script:releaseAsset)
+    }
+    return (Test-Jar $Path)
+}
+
+try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $java = (Get-Command javaw.exe -CommandType Application | Select-Object -First 1).Source
+    $launchPath = $latestPath
+    if ($Rollback) {
+        $valid = @(Get-Revisions | Where-Object { Test-Jar $_.FullName } | Select-Object -First 2)
+        if ($valid.Count -lt 2) { throw 'Rollback requires two valid numbered KoLmafia JARs.' }
+        $launchPath = $valid[1].FullName
+    } else {
+        if (!$Offline) {
+            try {
+                Update-KoLmafia
+            } catch {
+                Write-Warning "Update failed: $($_.Exception.Message) Trying local KoLmafia."
+            }
+        }
+        if (!(Test-Jar $latestPath)) {
+            $local = Get-Revisions | Where-Object { Test-LocalJar $_.FullName } | Select-Object -First 1
+            if (!$local) { throw 'No usable local KoLmafia JAR. Run the updater with internet access.' }
+            Set-CurrentJar $local.FullName
+        }
+    }
+    Write-Host "Launching $launchPath"
+    Start-Process -FilePath $java -ArgumentList ('-jar "{0}"' -f $launchPath) -WorkingDirectory $PSScriptRoot
+} catch {
+    Write-Host "KoLmafia launcher failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+exit 0
