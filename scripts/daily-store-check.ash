@@ -20,7 +20,7 @@ void main(string ... flags) {
         force_scan = true;
     }
     if (max_qty < 1) { print("maxqty must be a positive integer.", "red"); return; }
-    int[int] player_ids = { 3798921, 545961, 2341947, 627533, 1472686, 3165719, 397245 };
+    int[int] player_ids = { 3798921, 545961, 2341947, 627533, 1472686, 3165719, 397245, 1491053 };
 
     boolean buy_items = true;
     int price_gap_limit = 1000;
