@@ -36,6 +36,8 @@ void main(string ... flags) {
         return;
     }
 
+    if (!prepare_store_prices(use_pricegun)) return;
+
     // Record the attempt before buying so a reconnect won't repeat a partial run.
     set_property(run_property, today);
 
