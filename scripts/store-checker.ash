@@ -57,6 +57,14 @@ int[int] store_pricegun_quotes(string page_html, string listing_pattern) {
 }
 
 
+// mallcheck.js shares its once-per-day session cache with garbo and CONSUME.
+boolean prepare_store_prices(boolean use_pricegun) {
+    if (use_pricegun) return true;
+    if (cli_execute("mallcheck.js")) return true;
+    print("Could not run mallcheck.js. Install it with git checkout loathers/mall-check.", "red");
+    return false;
+}
+
 int store_quantity_cap() {
     string setting = get_property("storeCheckerMaxQty");
     return setting == "" ? 10 : to_int(setting);
@@ -103,6 +111,50 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
 
         if (it != $item[none]) {
             items_checked += 1;
+            // Reject unaffordable listings before any individual mall lookup.
+            if (max_item_price > 0 && store_price > max_item_price) {
+                if (debug_skips) print("Skipped " + it + ": listing " + store_price + " exceeds maxprice " + max_item_price + ".");
+                continue;
+            }
+
+            if (store_price <= 0) {
+                if (debug_skips) print("Skipped " + it + ": invalid listing price " + store_price + ".");
+                continue;
+            }
+            string row = group(store_items, 3);
+            matcher stock_match = create_matcher("(?i)</b>\\s*\\(([\\d,]+)\\)", row);
+            // ASH to_int accepts commas directly in the captured string.
+            int stock = 1;
+            if (find(stock_match)) {
+                stock = to_int(group(stock_match, 1));
+            } else if (debug_skips) {
+                print("Unknown stock for " + it + ". Limiting to one.");
+            }
+            matcher limit_match = create_matcher("(?i)Limit\\s+([\\d,]+)\\s*/", row);
+            boolean has_limit = find(limit_match);
+            int store_limit = has_limit ? to_int(group(limit_match, 1)) : max_qty;
+            int quantity = min(max_qty, stock);
+            if (has_limit) quantity = min(quantity, store_limit);
+            if (debug_skips) {
+                print(it + " | Stock: " + stock + " | Store limit: " + (has_limit ? to_string(store_limit) : "none shown") + " | Cap: " + max_qty + " | Quantity before budget: " + quantity);
+            }
+            if (quantity < 1) {
+                if (debug_skips) print("Skipped " + it + ": stock or store limit is zero.");
+                continue;
+            }
+            if (max_budget > 0) quantity = min(quantity, (max_budget - total_spent) / store_price);
+            if (quantity < 1) {
+                if (debug_skips) print("Skipped " + it + ": price " + store_price + " exceeds remaining budget " + (max_budget - total_spent) + ".");
+                continue;
+            }
+            if (buy_items) {
+                quantity = min(quantity, my_meat() / store_price);
+                if (quantity < 1) {
+                    if (debug_skips) print("Skipped " + it + ": price " + store_price + " exceeds Meat on hand " + my_meat() + ".");
+                    continue;
+                }
+            }
+
             int reference_price = use_pricegun ? quotes[item_id] : mall_price(it);
 
             if (debug_skips && reference_price <= 0) print("Skipped " + it + ": no usable " + source + " quote.");
@@ -113,51 +165,6 @@ void check_player_store(int target_player_id, boolean buy_items, int price_gap_l
                 if (debug_skips && (price_gap <= price_gap_limit || discount_pct < min_discount_pct))
                     print("Skipped " + it + (price_gap <= price_gap_limit ? ": gap too small" : ": discount too low") + ", listing " + store_price + ", " + source + " " + reference_price + ", gap " + price_gap + ", discount " + to_string(discount_pct, "%.1f") + "%.");
                 if (price_gap > price_gap_limit && discount_pct >= min_discount_pct) {
-                    
-                    // SAFETY 1: Enforce the maximum allowed price per item
-                    if (max_item_price > 0 && store_price > max_item_price) {
-                        if (debug_skips) print("Skipped " + it + ": listing " + store_price + " exceeds maxprice " + max_item_price + ".");
-                        continue;
-                    }
-
-                    if (store_price <= 0) {
-                        if (debug_skips) print("Skipped " + it + ": invalid listing price " + store_price + ".");
-                        continue;
-                    }
-                    string row = group(store_items, 3);
-                    matcher stock_match = create_matcher("(?i)</b>\\s*\\(([\\d,]+)\\)", row);
-                    // ASH to_int accepts commas directly in the captured string.
-                    int stock = 1;
-                    if (find(stock_match)) {
-                        stock = to_int(group(stock_match, 1));
-                    } else if (debug_skips) {
-                        print("Unknown stock for " + it + ". Limiting to one.");
-                    }
-                    matcher limit_match = create_matcher("(?i)Limit\\s+([\\d,]+)\\s*/", row);
-                    boolean has_limit = find(limit_match);
-                    int store_limit = has_limit ? to_int(group(limit_match, 1)) : max_qty;
-                    int quantity = min(max_qty, stock);
-                    if (has_limit) quantity = min(quantity, store_limit);
-                    if (debug_skips) {
-                        print(it + " | Stock: " + stock + " | Store limit: " + (has_limit ? to_string(store_limit) : "none shown") + " | Cap: " + max_qty + " | Quantity before budget: " + quantity);
-                    }
-                    if (quantity < 1) {
-                        if (debug_skips) print("Skipped " + it + ": stock or store limit is zero.");
-                        continue;
-                    }
-                    if (max_budget > 0) quantity = min(quantity, (max_budget - total_spent) / store_price);
-                    if (quantity < 1) {
-                        if (debug_skips) print("Skipped " + it + ": price " + store_price + " exceeds remaining budget " + (max_budget - total_spent) + ".");
-                        continue;
-                    }
-                    if (buy_items) {
-                        quantity = min(quantity, my_meat() / store_price);
-                        if (quantity < 1) {
-                            if (debug_skips) print("Skipped " + it + ": price " + store_price + " exceeds Meat on hand " + my_meat() + ".");
-                            continue;
-                        }
-                    }
-
                     print("");
                     
                     print("Item: " + it, "green");
@@ -278,5 +285,7 @@ void main(string args) {
         return;
     }
     
+    if (max_qty < 1) { print("maxqty must be a positive integer.", "red"); return; }
+    if (!prepare_store_prices(use_pricegun)) return;
     check_player_store(target_player_id, buy_items, price_gap_limit, max_item_price, max_budget, min_discount_pct, use_pricegun, debug_skips, max_qty);
 }
