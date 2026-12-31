@@ -1,9 +1,5 @@
 const { getProperty, myHash, print, visitUrl } = require("kolmafia");
 
-const heading = "OnlyFax completed your relationship fortune test! Here are your results:<P>";
-const score = /^[^<>\r\n]+: (?:100|[0-9]{1,2})%$/;
-const reward = /^<center><table class="item"[^>]*><tr>[\s\S]*?You acquire an item: <b>[^<>]+<\/b><\/td><\/tr><\/table><\/center>$/;
-
 function rejectionReason(mail) {
   if (String(mail.fromid) !== "3690803") return "sender ID";
   if (mail.fromname !== "OnlyFax") return "sender name";
@@ -11,18 +7,26 @@ function rejectionReason(mail) {
   if (!/^[1-9][0-9]*$/.test(String(mail.id))) return "message ID";
   if (typeof mail.message !== "string") return "missing body";
 
-  const body = mail.message;
-  if (body.indexOf(heading) !== 0) return "fortune heading";
-  const start = body.indexOf("<center>");
-  if (start < 0) return "missing reward block";
-  if (body.indexOf("</center>") !== body.length - "</center>".length) return "extra reward or trailing content";
-  if (!reward.test(body.slice(start))) return "reward markup";
+  // OnlyFax results have a fixed introduction, three scores and one reward.
+  const body = mail.message.trim().replace(/&nbsp;|&#160;|\u00a0/gi, " ")
+    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"')
+    .replace(/&#33;|&excl;/gi, "!").replace(/&#58;|&colon;/gi, ":");
+  const intro = /^OnlyFax\s+completed\s+your\s+relationship\s+fortune\s+test!\s+Here\s+are\s+your\s+results:/i.exec(body);
+  if (!intro) return "fortune heading";
 
-  const results = body.slice(heading.length, start).split("<br>");
+  const rest = body.slice(intro[0].length).replace(/^\s*(?:<p\s*\/?>|<br\s*\/?>)?\s*/i, "");
+  const start = rest.search(/<center>/i);
+  if (start < 0) return "missing reward block";
+  const reward = rest.slice(start);
+  if ((reward.match(/<\/center>/gi) || []).length !== 1) return "extra reward or missing closing tag";
+  if (!/^<center>\s*<table class="item"[^>]*>\s*<tr>[\s\S]*?You acquire an item: <b>[^<>]+<\/b>\s*<\/td>\s*<\/tr>\s*<\/table>\s*<\/center>$/i.test(reward)) return "reward markup";
+
+  const results = rest.slice(0, start).trim().split(/\s*<br\s*\/?>\s*/i);
   if (results.length !== 3) return "expected three scores";
   for (let i = 0; i < results.length; i++) {
-    if (!score.test(results[i])) return "score " + (i + 1);
+    if (!/^[^<>\r\n]+:\s*(?:100|[0-9]{1,2})%$/.test(results[i])) return "score " + (i + 1);
   }
+  mail.fortuneSummary = results.join(", ");
   return "";
 }
 
@@ -48,6 +52,9 @@ module.exports.main = function (args) {
     const matches = candidates.filter(function (mail) {
       const reason = rejectionReason(mail);
       if (reason && mode === "debug") print("#" + mail.id + " skipped: " + reason);
+      if (reason === "fortune heading" && mode === "debug" && mail === candidates[0]) {
+        print("First OnlyFax prefix (encoded): " + encodeURIComponent(mail.message.slice(0, 90)));
+      }
       return !reason;
     });
     if (mode === "preview" || mode === "debug") {
@@ -57,7 +64,7 @@ module.exports.main = function (args) {
       }
       matches.forEach(function (mail) {
         print("#" + mail.id + " " + mail.localtime + " - " +
-          mail.message.slice(heading.length, mail.message.indexOf("<center>")).replace(/<br>/g, ", "));
+          mail.fortuneSummary);
       });
       print("OnlyFax preview: " + matches.length + " of " + inbox.length + " messages match.");
       return;
